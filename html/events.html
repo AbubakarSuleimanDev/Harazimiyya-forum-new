@@ -14,11 +14,11 @@
 
 <meta http-equiv="Content-Security-Policy" content="
     default-src 'self' https:;
-    connect-src 'self' https://lsbgpfvxmngjynvccujw.supabase.co https://*.supabase.co wss://*.supabase.co https://cdn.jsdelivr.net https://api.cloudinary.com https://*.cloudinary.com;
-    script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net https://unpkg.com https://*.cloudinary.com https://*.supabase.co https://cdnjs.cloudflare.com;
+    connect-src 'self' https://lsbgpfvxmngjynvccujw.supabase.co https://*.supabase.co wss://*.supabase.co https://cdn.jsdelivr.net https://api.cloudinary.com https://*.cloudinary.com https://maps.googleapis.com https://*.googleapis.com;
+    script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net https://unpkg.com https://*.cloudinary.com https://*.supabase.co https://cdnjs.cloudflare.com https://maps.googleapis.com https://*.googleapis.com; 
     style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://fonts.googleapis.com;
     font-src 'self' data: https://cdnjs.cloudflare.com https://fonts.gstatic.com;
-    img-src 'self' data: https: https://*.cloudinary.com https://*.supabase.co blob:;
+    img-src 'self' data: https: https://*.cloudinary.com https://*.supabase.co https://*.googleapis.com https://*.gstatic.com blob:;
     media-src 'self' https://*.cloudinary.com https://*.supabase.co blob: data:;
     frame-src 'self' https://*.youtube.com https://*.vimeo.com;
     worker-src 'self' blob:;
@@ -26,6 +26,7 @@
 
 <!-- Navigation handler (must be loaded after Capacitor) -->
 <script src="../js/navigation.js"></script>
+<script src="https://maps.googleapis.com/maps/api/js?key=AIzaSyChRdts33-bobl-2sUbr4RWqj5ZigyW3po&libraries=places,geometry&v=weekly"></script>
 </head>
 <body>
 

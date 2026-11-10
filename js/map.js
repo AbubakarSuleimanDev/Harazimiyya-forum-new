@@ -156,6 +156,90 @@ function getAddressFromCoords(lat, lng) {
   });
 }
 
+// ================= ANDROID-STYLE USER LOCATION DOT =================
+class UserLocationDot extends google.maps.OverlayView {
+  constructor(map, position, accuracy) {
+    super();
+    this.position = position;
+    this.accuracy = accuracy || 0;
+    this.map = map;
+    this.div = null;
+    this.setMap(map);
+  }
+
+  onAdd() {
+    // Wrapper (fixed size, centered on the point)
+    const wrapper = document.createElement('div');
+    wrapper.style.cssText = `
+      position: absolute;
+      width: 60px;
+      height: 60px;
+      margin-left: -30px;
+      margin-top: -30px;
+      pointer-events: none;
+    `;
+
+    // Pulse ring (animated)
+    const pulse = document.createElement('div');
+    pulse.className = 'user-dot-pulse';
+    pulse.style.cssText = `
+      position: absolute;
+      inset: 0;
+      border-radius: 50%;
+      background: #4285F4;
+      opacity: 0;
+      animation: userDotPulse 2s ease-out infinite;
+    `;
+
+    // Solid center dot
+    const dot = document.createElement('div');
+    dot.style.cssText = `
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 18px;
+      height: 18px;
+      margin-left: -9px;
+      margin-top: -9px;
+      border-radius: 50%;
+      background: #4285F4;
+      border: 2.5px solid #fff;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.3);
+    `;
+
+    wrapper.appendChild(pulse);
+    wrapper.appendChild(dot);
+    this.div = wrapper;
+
+    const panes = this.getPanes();
+    panes.overlayMouseTarget.appendChild(wrapper);
+  }
+
+  draw() {
+    if (!this.div) return;
+    const proj = this.getProjection();
+    if (!proj) return;
+    const point = proj.fromLatLngToDivPixel(this.position);
+    if (!point) return;
+    this.div.style.left = point.x + 'px';
+    this.div.style.top = point.y + 'px';
+  }
+
+  onRemove() {
+    if (this.div && this.div.parentNode) {
+      this.div.parentNode.removeChild(this.div);
+    }
+    this.div = null;
+  }
+
+  setPosition(position) {
+    this.position = position;
+    this.draw();
+  }
+}
+
+let userDot = null;
+
 // ================= INIT MAP =================
 function initMap() {
   console.log('🗺️ Initializing Google Map...');
@@ -246,91 +330,159 @@ function addEventMarker(lat, lng, title) {
     infoWindow.open(map, marker);
   });
   
-  // Auto-open info window after 1 second
-  setTimeout(() => {
-    infoWindow.open(map, marker);
-  }, 1000);
-  
   markers.push(marker);
   infoWindows.push(infoWindow);
 }
 
-// ================= START USER TRACKING =================
+// ================= START USER TRACKING (ANDROID STYLE) =================
 function startUserTracking() {
   if (!navigator.geolocation) {
     updateDistanceStatus('error', 'Geolocation not supported');
     return;
   }
-  
+
+  if (!window.isSecureContext) {
+    updateDistanceStatus('error', 'Location requires HTTPS');
+    return;
+  }
+
   updateDistanceStatus('loading', 'Getting your location...');
-  
-  // Watch user's position
+
+  let accuracyCircle = null;
+
   watchId = navigator.geolocation.watchPosition(
     (position) => {
       const pos = {
         lat: position.coords.latitude,
-        lng: position.coords.longitude
+        lng: position.coords.longitude,
       };
-      
+      const accuracy = position.coords.accuracy || 0;
+
       userPosition = pos;
-      
-      // Update or create user marker
-      if (userMarker) {
-        userMarker.setPosition(pos);
+      const latLng = new google.maps.LatLng(pos);
+
+      // --- 1. Draw the Pulsing Blue Dot ---
+      if (!userDot) {
+        // Create the HTML elements for the dot and the pulse ring
+        const wrapper = document.createElement('div');
+        wrapper.style.cssText = `
+          position: absolute;
+          width: 24px;
+          height: 24px;
+          margin-left: -12px;
+          margin-top: -12px;
+          pointer-events: none;
+        `;
+
+        const pulse = document.createElement('div');
+        pulse.style.cssText = `
+          position: absolute;
+          inset: 0;
+          border-radius: 50%;
+          background: #4285F4;
+          opacity: 0;
+          animation: userDotPulse 2s ease-out infinite;
+        `;
+
+        const dot = document.createElement('div');
+        dot.style.cssText = `
+          position: absolute;
+          inset: 0;
+          border-radius: 50%;
+          background: #4285F4;
+          border: 2px solid #fff;
+          box-shadow: 0 1px 4px rgba(0,0,0,0.3);
+        `;
+
+        wrapper.appendChild(pulse);
+        wrapper.appendChild(dot);
+
+        // Create the OverlayView
+        userDot = new google.maps.OverlayView();
+        
+        userDot.onAdd = function() {
+          this.getPanes().overlayMouseTarget.appendChild(wrapper);
+        };
+        
+        userDot.draw = function() {
+          const point = this.getProjection().fromLatLngToDivPixel(latLng);
+          if (point) {
+            wrapper.style.left = point.x + 'px';
+            wrapper.style.top = point.y + 'px';
+          }
+        };
+        
+        userDot.onRemove = function() {
+          if (wrapper.parentNode) {
+            wrapper.parentNode.removeChild(wrapper);
+          }
+        };
+        
+        userDot.setMap(map);
       } else {
-        userMarker = new google.maps.Marker({
-          position: pos,
-          map: map,
-          icon: {
-            path: google.maps.SymbolPath.CIRCLE,
-            fillColor: '#4285F4',
-            fillOpacity: 1,
-            scale: 10,
-            strokeColor: 'white',
-            strokeWeight: 2
-          },
-          title: 'Your Location',
-          zIndex: 10000
-        });
+        // If dot already exists, just update its position
+        userDot.draw = function() {
+          const point = this.getProjection().fromLatLngToDivPixel(latLng);
+          if (point) {
+            // We grab the last child appended to the overlay pane
+            const wrapper = this.getPanes().overlayMouseTarget.lastChild;
+            if (wrapper) {
+              wrapper.style.left = point.x + 'px';
+              wrapper.style.top = point.y + 'px';
+            }
+          }
+        };
+        userDot.draw();
       }
-      
-      // Update distance
-      updateDistance(pos);
-      
-      // Update directions
-      updateDirections(pos);
-      
+
+      // --- 2. Draw the Accuracy Halo ---
+      if (!accuracyCircle) {
+        accuracyCircle = new google.maps.Circle({
+          map,
+          center: latLng,
+          radius: accuracy,
+          fillColor: '#4285F4',
+          fillOpacity: 0.15,
+          strokeColor: '#4285F4',
+          strokeOpacity: 0.3,
+          strokeWeight: 1,
+          zIndex: 1, // Below the red pin (10000) and blue dot
+        });
+      } else {
+        accuracyCircle.setCenter(latLng);
+        accuracyCircle.setRadius(accuracy);
+      }
+
+      // --- 3. Update Distance ---
+      if (venuePosition) updateDistance(pos);
+
       updateDistanceStatus('online', 'Live tracking active');
-      
     },
     (error) => {
       console.error('Geolocation error:', error);
       let message = 'Unable to get location. ';
-      
-      switch(error.code) {
+      switch (error.code) {
         case error.PERMISSION_DENIED:
           message += 'Please enable location access in your browser.';
           break;
         case error.POSITION_UNAVAILABLE:
-          message += 'GPS signal unavailable. Please move to an open area.';
+          message += 'GPS signal unavailable. Move to an open area.';
           break;
         case error.TIMEOUT:
           message += 'Location request timed out. Please try again.';
           break;
         default:
-          message += 'Please check your device location settings.';
+          message += 'Check your device location settings.';
       }
-      
       updateDistanceStatus('error', message);
     },
     {
       enableHighAccuracy: true,
-      timeout: 10000,
-      maximumAge: 5000
+      timeout: 25000,
+      maximumAge: 5000,
     }
   );
 }
-
 // ================= UPDATE DISTANCE =================
 function updateDistance(userPos) {
   if (!venuePosition) return;
@@ -372,48 +524,6 @@ function updateDistance(userPos) {
     if (statusIcon) { statusIcon.className = 'fas fa-car'; statusIcon.style.color = '#4285F4'; }
     if (statusText) statusText.textContent = `${displayDistance} away`;
   }
-}
-
-// ================= UPDATE DIRECTIONS =================
-function updateDirections(userPos) {
-  if (!venuePosition || !userPos) return;
-  
-  // If directions renderer doesn't exist, create it
-  if (!directionsRenderer) {
-    directionsRenderer = new google.maps.DirectionsRenderer({
-      map: map,
-      suppressMarkers: true,
-      polylineOptions: {
-        strokeColor: '#0b5e3b',
-        strokeWeight: 4,
-        strokeOpacity: 0.8
-      }
-    });
-  }
-  
-  // Calculate and display route
-  const directionsService = new google.maps.DirectionsService();
-  
-  directionsService.route({
-    origin: userPos,
-    destination: venuePosition,
-    travelMode: google.maps.TravelMode.DRIVING
-  }, (result, status) => {
-    if (status === google.maps.DirectionsStatus.OK) {
-      directionsRenderer.setDirections(result);
-    } else {
-      // Try walking if driving fails
-      directionsService.route({
-        origin: userPos,
-        destination: venuePosition,
-        travelMode: google.maps.TravelMode.WALKING
-      }, (walkResult, walkStatus) => {
-        if (walkStatus === google.maps.DirectionsStatus.OK) {
-          directionsRenderer.setDirections(walkResult);
-        }
-      });
-    }
-  });
 }
 
 // ================= OPEN DIRECTIONS =================
@@ -777,6 +887,10 @@ function updateMapMarkers() {
     console.warn("Map not initialized yet");
     return;
   }
+
+  if (eventMode) {
+    return;
+  }
   
   // Clear existing markers (but keep event marker if in event mode)
   markers.forEach(marker => {
@@ -854,7 +968,6 @@ async function init() {
     }
 
     currentUser = user;
-    console.log("Current user:", user.email);
 
     const { data: profile, error: profileError } = await supabase
       .from("profiles")
@@ -869,22 +982,37 @@ async function init() {
 
     currentProfile = profile;
     isAdmin = (profile.role === 'admin' || profile.role === 'small_admin');
-    console.log("Is admin or small admin:", isAdmin);
-
-    // Show/hide admin actions
-    if (isAdmin && adminActions) {
-      adminActions.style.display = "block";
-    } else if (adminActions) {
-      adminActions.style.display = "none";
-    }
-
-    // Load members for host selection (only for admin)
-    if (isAdmin) {
-      await loadMembers();
-    }
 
     // Check if coming from an event
     checkUrlForEventCoordinates();
+
+    // --- NEW: HIDE CLUTTER IN EVENT MODE ---
+    if (eventMode) {
+      document.body.classList.add('event-mode');
+      
+      const filterBar = document.querySelector('.filter-bar');
+      if (filterBar) filterBar.style.display = 'none';
+
+      const locationsCard = document.querySelector('.locations-card');
+      if (locationsCard) locationsCard.style.display = 'none';
+
+      const distOverlay = document.getElementById('distanceOverlay');
+      if (distOverlay) distOverlay.style.display = 'none';
+
+      if (adminActions) adminActions.style.display = 'none';
+
+      const mapLayout = document.querySelector('.map-layout');
+      if (mapLayout) {
+        mapLayout.style.gridTemplateColumns = '1fr';
+        mapLayout.style.height = 'calc(100vh - 80px)';
+      }
+    } else {
+      // Show/hide admin actions in normal browse mode
+      if (isAdmin && adminActions) adminActions.style.display = "block";
+      else if (adminActions) adminActions.style.display = "none";
+      
+      if (isAdmin) await loadMembers();
+    }
     
     // Load locations
     await loadLocations();
@@ -897,7 +1025,6 @@ async function init() {
     showNotification("Error loading map: " + err.message, "error");
   }
 }
-
 // ================= LOAD MEMBERS (for admin) =================
 async function loadMembers() {
   try {
@@ -1119,3 +1246,6 @@ document.addEventListener("DOMContentLoaded", function() {
 
 // Cleanup on page unload
 window.addEventListener('beforeunload', cleanup);
+
+
+startUserTrackin

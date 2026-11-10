@@ -90,7 +90,7 @@ function getCurrentLocation() {
       showNotification(`Location captured! Lat: ${lat}, Lng: ${lng}`, 'success');
       
       // Show mini map preview
-      showMiniMapPreview(lat, lng);
+      showMiniMapPreview(lat, lng, document.getElementById('eventTitle')?.value || 'Event Venue');
       
       if (getLocationBtn) {
         getLocationBtn.disabled = false;
@@ -126,34 +126,95 @@ function getCurrentLocation() {
   );
 }
 
-// ================= SHOW MINI MAP PREVIEW =================
-function showMiniMapPreview(lat, lng) {
+// ================= SHOW MINI MAP PREVIEW (Google Maps, tap-to-expand) =================
+function showMiniMapPreview(lat, lng, title) {
   const previewContainer = document.getElementById('eventMapPreview');
   if (!previewContainer) return;
-  
-  // Check if Leaflet is available
-  if (typeof L === 'undefined') {
-    console.warn("Leaflet not loaded for preview");
+
+  if (typeof google === 'undefined' || !google.maps) {
+    console.warn('Google Maps not loaded yet for preview');
     return;
   }
-  
+
   previewContainer.style.display = 'block';
-  
+  previewContainer.style.position = 'relative';
+
+  // Destroy previous map instance
   if (previewMap) {
-    previewMap.remove();
+    google.maps.event.clearInstanceListeners(previewMap);
+    previewContainer.innerHTML = '';
+    previewMap = null;
+    previewMarker = null;
   }
-  
-  previewMap = L.map('eventMapPreview').setView([parseFloat(lat), parseFloat(lng)], 15);
-  
-  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    attribution: '© OpenStreetMap'
-  }).addTo(previewMap);
-  
-  if (previewMarker) {
-    previewMap.removeLayer(previewMarker);
-  }
-  
-  previewMarker = L.marker([parseFloat(lat), parseFloat(lng)]).addTo(previewMap);
+
+  const center = { lat: parseFloat(lat), lng: parseFloat(lng) };
+
+  previewMap = new google.maps.Map(previewContainer, {
+    center,
+    zoom: 15,
+    // Preview is a tap target, not a zoom surface.
+    // All gestures off so double-tap is unambiguous.
+    gestureHandling: 'none',
+    disableDefaultUI: true,
+    keyboardShortcuts: false,
+    clickableIcons: false,
+    fullscreenControl: false,
+    zoomControl: false,
+    streetViewControl: false,
+    mapTypeControl: false,
+  });
+
+  previewMarker = new google.maps.Marker({
+    position: center,
+    map: previewMap,
+    title: title || 'Event Venue',
+    icon: {
+      url: 'https://maps.google.com/mapfiles/ms/icons/red-dot.png',
+      scaledSize: new google.maps.Size(40, 40),
+    },
+    animation: google.maps.Animation.DROP,
+  });
+
+  // Expand icon overlay (top-right)
+  const expandBtn = document.createElement('button');
+  expandBtn.type = 'button';
+  expandBtn.setAttribute('aria-label', 'Expand map');
+  expandBtn.innerHTML = '<i class="fas fa-expand"></i>';
+  expandBtn.style.cssText = `
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    z-index: 5;
+    width: 36px;
+    height: 36px;
+    border-radius: 8px;
+    border: none;
+    background: rgba(255,255,255,0.95);
+    color: #0b5e3b;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 14px;
+  `;
+  previewContainer.appendChild(expandBtn);
+
+  const openFull = () => {
+    const t = encodeURIComponent(title || 'Event Venue');
+    window.location.href = `map.html?lat=${lat}&lng=${lng}&title=${t}`;
+  };
+
+  expandBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    openFull();
+  });
+
+  // Single tap on empty map → expand (Option C)
+  previewMap.addListener('click', openFull);
+
+  // Double-tap → expand (preview has no zoom gestures, so this is safe)
+  previewContainer.addEventListener('dblclick', openFull);
 }
 
 // ================= CREATE MODALS =================
@@ -671,7 +732,7 @@ window.editEvent = function(eventId) {
   
   // Show map preview if coordinates exist
   if (event.latitude && event.longitude) {
-    showMiniMapPreview(event.latitude, event.longitude);
+    showMiniMapPreview(event.latitude, event.longitude, event.title || 'Event Venue');
   } else {
     const previewContainer = document.getElementById('eventMapPreview');
     if (previewContainer) previewContainer.style.display = 'none';

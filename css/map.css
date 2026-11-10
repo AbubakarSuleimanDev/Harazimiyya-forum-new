@@ -1383,3 +1383,30 @@ body {
 .gm-style .gm-style-iw-t::after {
   display: none !important;
 }
+
+@keyframes userDotPulse {
+  0%   { transform: scale(0.4); opacity: 0.7; }
+  70%  { transform: scale(1.0); opacity: 0; }
+  100% { transform: scale(1.0); opacity: 0; }
+}
+
+/* Allow pinch-zoom and pan gestures to reach the Google Map */
+.map-card,
+#map,
+.gm-style {
+  touch-action: auto;
+}
+
+/* Hide clutter in event mode */
+body.event-mode .event-info-card .venue-name,
+body.event-mode .event-info-card .venue-address {
+  display: none;
+}
+body.event-mode .event-info-card {
+  padding: 8px;
+  max-width: 200px;
+  bottom: 20px;
+  right: 20px;
+  left: auto;
+  transform: none; /* Move it to the corner so it doesn't block the map */
+}
