@@ -1,6 +1,6 @@
 // sw.js
 // ⚠️ IMPORTANT: Change this version number on every code update (e.g., v1 -> v2)
-const CACHE_VERSION = 'harazimiyya-v2';
+const CACHE_VERSION = 'harazimiyya-v3';
 
 const ASSETS_TO_CACHE = [
   './index.html',

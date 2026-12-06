@@ -50,7 +50,7 @@ function getOAuthRedirectUrl() {
 
     // 🟢 BOTH Native App and Web now go to the GitHub Pages Bridge
     if (isCapacitorNative() || hostname.includes('github.io')) {
-        return 'https://danshehuisah.github.io/Harazimiyya-forum-new/html/auth-callback.html';
+        return 'https://abubakarsuleimandev.github.io/Harazimiyya-forum-new/html/auth-callback.html';
     }
     
     // Local development
@@ -64,7 +64,7 @@ function getResetRedirectUrl() {
 
     // 🟢 Force the exact GitHub Pages URL for production
     if (hostname.includes('github.io')) {
-        return 'https://danshehuisah.github.io/Harazimiyya-forum-new/html/reset-password.html';
+        return 'https://abubakarsuleimandev.github.io/Harazimiyya-forum-new/html/reset-password.html';
     }
     
     // Local development
@@ -73,7 +73,7 @@ function getResetRedirectUrl() {
     }
     
     // Fallback
-    return 'https://danshehuisah.github.io/Harazimiyya-forum-new/html/reset-password.html';
+    return 'https://abubakarsuleimandev.github.io/Harazimiyya-forum-new/html/reset-password.html';
 }
 
 function initializeAuth() {
@@ -237,7 +237,7 @@ function initializeAuth() {
         if (!url) return;
 
         const isCustomScheme = url.startsWith('com.harazimiyya.forum://');
-        const isHttpsAppLink = url.startsWith('https://danshehuisah.github.io/Harazimiyya-forum-new/');
+        const isHttpsAppLink = url.startsWith('https://abubakarsuleimandev.github.io/Harazimiyya-forum-new/');
 
         if (!isCustomScheme && !isHttpsAppLink) {
             console.log('⏭️ Ignoring non-app URL:', url);
