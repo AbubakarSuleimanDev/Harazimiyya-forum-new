@@ -36,6 +36,22 @@
         // Load navigation with timestamp
         document.write(`<script src="js/navigation.js?v=${cacheBuster}"><\/script>`);
     </script>
+    <script>
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./sw.js').then((reg) => {
+      console.log('Service Worker registered', reg);
+
+      // Listen for a new Service Worker taking control
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        console.log('New Service Worker activated. Reloading page for fresh content.');
+        window.location.reload();
+      });
+
+    }).catch((err) => {
+      console.error('Service Worker registration failed:', err);
+    });
+  }
+</script>
 </head>
 <body>
     <header class="app-header">
