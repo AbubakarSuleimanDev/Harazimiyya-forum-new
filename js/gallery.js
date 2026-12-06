@@ -2,6 +2,10 @@
 // HARAZIMIYYA FORUM - GALLERY
 // UPDATED: Small Admin can delete ANY content
 // FIXED: TikTok-style auto-play + manual play/pause working
+// FIXED: Dynamic image/video upload (no tabs needed)
+// FIXED: Real upload progress via XHR
+// CLEANED: Removed backend terminology (Cloudinary) from user-facing messages
+// FIXED: Click outside modal/context menu now closes it
 // ============================================
 
 console.log("🖼️ Gallery page loading...");
@@ -19,10 +23,10 @@ function getFallbackImageUrl() { return 'data:image/svg+xml,%3Csvg xmlns="http:/
 
 let currentUser = null, currentProfile = null, isAdmin = false, isSmallAdmin = false;
 let allMedia = [], selectedFile = null, viewedMedia = new Set(), currentLightbox = null;
-let mediaReactions = new Map(), autoScrolled = false, currentTheme = 'dark';
+let mediaReactions = new Map(), currentTheme = 'dark';
 
 // Auto-play video variables
-let currentlyPlayingVideo = null, scrollTimeout = null;
+let currentlyPlayingVideo = null, scrollTimeout = null, autoPlaySetupComplete = false;
 
 // DOM Elements
 const sidebar = document.getElementById("sidebar"), overlay = document.getElementById("overlay");
@@ -94,19 +98,7 @@ function showNotification(message, type = 'success') {
     setTimeout(() => notification.remove(), 3000);
 }
 
-function autoScrollToMedia() {
-    if (!galleryGrid || autoScrolled || allMedia.length === 0) return;
-    setTimeout(() => {
-        let firstUnreadIndex = -1;
-        for (let i = 0; i < allMedia.length; i++) { if (!viewedMedia.has(allMedia[i].id)) { firstUnreadIndex = i; break; } }
-        if (firstUnreadIndex !== -1) {
-            const mediaCards = galleryGrid.querySelectorAll('.media-card');
-            if (mediaCards[firstUnreadIndex]) { mediaCards[firstUnreadIndex].scrollIntoView({ behavior: 'smooth', block: 'start' }); markMediaAsViewed(allMedia[firstUnreadIndex].id); }
-        } else { galleryGrid.scrollTo({ top: galleryGrid.scrollHeight, behavior: 'smooth' }); if (allMedia.length > 0) markMediaAsViewed(allMedia[allMedia.length - 1].id); }
-        autoScrolled = true;
-    }, 500);
-}
-
+// Gallery opens at the newest media; no automatic unread-media scrolling.
 function markMediaAsViewed(mediaId) {
     if (!viewedMedia.has(mediaId)) {
         viewedMedia.add(mediaId);
@@ -139,12 +131,15 @@ async function addReaction(mediaId, reactionType) {
     if (!currentUser) { showNotification('Please login to react', 'error'); return; }
     try {
         const { data: existing } = await supabase.from('media_reactions').select('*').eq('media_id', mediaId).eq('user_id', currentUser.id).eq('reaction_type', reactionType).maybeSingle();
-        if (existing) { await supabase.from('media_reactions').delete().eq('id', existing.id); showNotification(`${reactionType} removed`, 'info'); }
+        if (existing) { 
+            await supabase.from('media_reactions').delete().eq('id', existing.id); 
+            showNotification('Reaction removed', 'info'); 
+        }
         else {
             const { data: otherReaction } = await supabase.from('media_reactions').select('*').eq('media_id', mediaId).eq('user_id', currentUser.id).maybeSingle();
             if (otherReaction) await supabase.from('media_reactions').delete().eq('id', otherReaction.id);
             await supabase.from('media_reactions').insert([{ media_id: mediaId, user_id: currentUser.id, reaction_type: reactionType }]);
-            showNotification(`Added ${reactionType}`, 'success');
+            showNotification('Reaction added', 'success');
         }
         await loadReactions();
     } catch (err) { console.error("Error adding reaction:", err); showNotification('Error adding reaction', 'error'); }
@@ -165,9 +160,20 @@ function updateMediaReactions(mediaId) {
 }
 
 function createDeleteModal() {
-    const deleteModalHTML = `<div id="deleteModal" class="modal hidden"><div class="modal-content delete-modal"><i class="fas fa-exclamation-triangle" style="font-size: 48px;"></i><h3>Delete Media?</h3><p>This will permanently delete from Cloudinary and the gallery.</p><div class="modal-actions"><button id="confirmDeleteBtn" class="primary-btn" style="background: #dc3545;">Delete</button><button id="cancelDeleteBtn" class="ghost-btn">Cancel</button></div></div></div>`;
+    const deleteModalHTML = `<div id="deleteModal" class="modal hidden"><div class="modal-content delete-modal"><i class="fas fa-exclamation-triangle" style="font-size: 48px;"></i><h3>Delete Media?</h3><p>This will permanently delete this media from the gallery.</p><div class="modal-actions"><button id="confirmDeleteBtn" class="primary-btn" style="background: #dc3545;">Delete</button><button id="cancelDeleteBtn" class="ghost-btn">Cancel</button></div></div></div>`;
     document.body.insertAdjacentHTML('beforeend', deleteModalHTML);
     deleteModal = document.getElementById('deleteModal');
+    
+    // FIX: Close modal when clicking on the dark background outside the box
+    deleteModal.addEventListener('click', (e) => {
+        if (e.target === deleteModal) {
+            deleteModal.classList.add('hidden');
+            selectedMediaId = null;
+            selectedMediaUrl = null;
+            selectedMediaType = null;
+        }
+    });
+
     document.getElementById('cancelDeleteBtn').addEventListener('click', () => { deleteModal.classList.add('hidden'); selectedMediaId = null; selectedMediaUrl = null; selectedMediaType = null; });
     document.getElementById('confirmDeleteBtn').addEventListener('click', confirmDelete);
 }
@@ -236,8 +242,9 @@ function setupContextMenu(element, mediaId) {
     element.addEventListener('touchcancel', () => { clearTimeout(longPressTimer); longPressTimer = null; longPressTriggered = false; });
 }
 
-document.addEventListener('click', (e) => { if (contextMenu && !contextMenu.contains(e.target) && !e.target.closest('.longpress-menu-item')) hideContextMenu(); });
-document.addEventListener('touchstart', (e) => { if (contextMenu && !contextMenu.contains(e.target) && !e.target.closest('.longpress-menu-item')) { setTimeout(() => { if (contextMenu && !contextMenu.contains(e.target)) hideContextMenu(); }, 100); } }, { passive: true });
+// FIX: Added { capture: true } so the click is caught before stopPropagation() on the video/card
+document.addEventListener('click', (e) => { if (contextMenu && !contextMenu.contains(e.target) && !e.target.closest('.longpress-menu-item')) hideContextMenu(); }, { capture: true });
+document.addEventListener('touchstart', (e) => { if (contextMenu && !contextMenu.contains(e.target) && !e.target.closest('.longpress-menu-item')) { setTimeout(() => { if (contextMenu && !contextMenu.contains(e.target)) hideContextMenu(); }, 100); } }, { passive: true, capture: true });
 
 function createLightbox(src, type, mediaId, title) {
     if (currentLightbox) closeLightbox();
@@ -344,8 +351,15 @@ function setupVideoControls(card, mediaId) {
     
     video.addEventListener('timeupdate', updateSeekBar);
     video.addEventListener('loadedmetadata', () => { seekTime.textContent = `0:00 / ${formatTime(video.duration)}`; });
-    video.addEventListener('play', () => { playPauseBtn.innerHTML = '<i class="fas fa-pause"></i>'; showControls(); });
-    video.addEventListener('pause', () => { playPauseBtn.innerHTML = '<i class="fas fa-play"></i>'; showControls(); });
+    video.addEventListener('play', () => {
+        galleryGrid?.querySelectorAll('.video-container video').forEach(otherVideo => {
+            if (otherVideo !== video && !otherVideo.paused) otherVideo.pause();
+        });
+        currentlyPlayingVideo = videoContainer;
+        playPauseBtn.innerHTML = '<i class="fas fa-pause"></i>';
+        showControls();
+    });
+    video.addEventListener('pause', () => { if (currentlyPlayingVideo === videoContainer) currentlyPlayingVideo = null; playPauseBtn.innerHTML = '<i class="fas fa-play"></i>'; showControls(); });
     
     videoContainer.addEventListener('click', (e) => {
         if (card.classList.contains('menu-open')) { e.preventDefault(); e.stopPropagation(); return; }
@@ -375,39 +389,202 @@ function setupVideoControls(card, mediaId) {
 }
 
 // ================= AUTO-PLAY ON SCROLL (TikTok Style) =================
+function pauseGalleryVideos(exceptVideo = null) {
+    if (!galleryGrid) return;
+
+    galleryGrid.querySelectorAll('.video-container video').forEach(video => {
+        if (video !== exceptVideo && !video.paused) video.pause();
+    });
+
+    if (currentlyPlayingVideo) {
+        const activeVideo = currentlyPlayingVideo.querySelector('video');
+        if (!activeVideo || activeVideo !== exceptVideo || activeVideo.paused) {
+            currentlyPlayingVideo = null;
+        }
+    }
+}
+
 function playVisibleVideo() {
     if (!galleryGrid) return;
-    const videoContainers = galleryGrid.querySelectorAll('.video-container');
-    if (videoContainers.length === 0) return;
-    let visibleVideo = null, closestDistance = Infinity;
-    videoContainers.forEach(container => {
-        const rect = container.getBoundingClientRect();
-        const containerCenter = rect.top + rect.height / 2;
-        const viewportCenter = window.innerHeight / 2;
-        const distance = Math.abs(containerCenter - viewportCenter);
-        if (rect.top < window.innerHeight && rect.bottom > 0 && distance < closestDistance) { closestDistance = distance; visibleVideo = container; }
+
+    const galleryRect = galleryGrid.getBoundingClientRect();
+    const visibleTop = Math.max(0, galleryRect.top);
+    const visibleBottom = Math.min(window.innerHeight, galleryRect.bottom);
+    const visibleGalleryHeight = Math.max(0, visibleBottom - visibleTop);
+
+    if (!visibleGalleryHeight || document.hidden) {
+        pauseGalleryVideos();
+        return;
+    }
+
+    let activeCard = null;
+    let largestVisibleHeight = 0;
+    let closestCenterDistance = Infinity;
+    const galleryCenter = visibleTop + visibleGalleryHeight / 2;
+
+    galleryGrid.querySelectorAll('.media-card').forEach(card => {
+        const rect = card.getBoundingClientRect();
+        const overlapTop = Math.max(rect.top, visibleTop);
+        const overlapBottom = Math.min(rect.bottom, visibleBottom);
+        const visibleHeight = Math.max(0, overlapBottom - overlapTop);
+        const visibleRatio = rect.height > 0 ? visibleHeight / rect.height : 0;
+        const centerDistance = Math.abs((overlapTop + overlapBottom) / 2 - galleryCenter);
+
+        if (visibleRatio < 0.5) return;
+
+        if (
+            visibleHeight > largestVisibleHeight ||
+            (visibleHeight === largestVisibleHeight && centerDistance < closestCenterDistance)
+        ) {
+            activeCard = card;
+            largestVisibleHeight = visibleHeight;
+            closestCenterDistance = centerDistance;
+        }
     });
-    if (visibleVideo && visibleVideo !== currentlyPlayingVideo) {
-        if (currentlyPlayingVideo) { const prevVideo = currentlyPlayingVideo.querySelector('video'); if (prevVideo && !prevVideo.paused) prevVideo.pause(); }
-        const newVideo = visibleVideo.querySelector('video');
-        const userPaused = visibleVideo.dataset.userPaused === 'true';
-        if (newVideo && !userPaused && newVideo.paused) newVideo.play().catch(err => console.log("Auto-play prevented:", err));
-        currentlyPlayingVideo = visibleVideo;
+
+    const visibleVideoContainer = activeCard?.querySelector('.video-container') || null;
+    const visibleVideo = visibleVideoContainer?.querySelector('video') || null;
+
+    pauseGalleryVideos(visibleVideo);
+
+    if (!visibleVideoContainer || !visibleVideo) {
+        currentlyPlayingVideo = null;
+        return;
+    }
+
+    if (visibleVideoContainer.dataset.userPaused === 'true') {
+        if (!visibleVideo.paused) visibleVideo.pause();
+        currentlyPlayingVideo = null;
+        return;
+    }
+
+    if (visibleVideo.paused) {
+        const playAttempt = visibleVideo.play();
+        if (playAttempt && typeof playAttempt.catch === 'function') {
+            playAttempt.catch(err => console.log('Auto-play prevented:', err));
+        }
+    } else {
+        currentlyPlayingVideo = visibleVideoContainer;
     }
 }
 
 function setupAutoPlayVideos() {
-    if (!galleryGrid) return;
-    function handleScroll() { if (scrollTimeout) clearTimeout(scrollTimeout); scrollTimeout = setTimeout(playVisibleVideo, 100); }
-    galleryGrid.addEventListener('scroll', handleScroll);
-    galleryGrid.addEventListener('touchmove', handleScroll);
-    galleryGrid.addEventListener('scrollend', playVisibleVideo);
+    if (!galleryGrid || autoPlaySetupComplete) return;
+    autoPlaySetupComplete = true;
+
+    function schedulePlaybackCheck() {
+        if (scrollTimeout) clearTimeout(scrollTimeout);
+        scrollTimeout = setTimeout(playVisibleVideo, 120);
+    }
+
+    function stopDuringMovement(event) {
+        if (event?.target?.closest?.('.seek-control')) return;
+        pauseGalleryVideos();
+        schedulePlaybackCheck();
+    }
+
+    galleryGrid.addEventListener('scroll', stopDuringMovement, { passive: true });
+    galleryGrid.addEventListener('touchmove', stopDuringMovement, { passive: true });
+    galleryGrid.addEventListener('scrollend', schedulePlaybackCheck);
+    window.addEventListener('resize', schedulePlaybackCheck, { passive: true });
+
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+            pauseGalleryVideos();
+        } else {
+            schedulePlaybackCheck();
+        }
+    });
+
+    window.addEventListener('pagehide', () => {
+        pauseGalleryVideos();
+    });
+
     setTimeout(playVisibleVideo, 500);
-    const observer = new MutationObserver(() => setTimeout(playVisibleVideo, 300));
-    observer.observe(galleryGrid, { childList: true, subtree: true });
 }
 
 function setupTikTokVideoControls(card, mediaId) { setupVideoControls(card, mediaId); }
+
+// ================= UPLOAD FIELD VALIDATION =================
+const fieldErrorEls = { title: null, file: null };
+
+function clearFieldError(fieldKey) {
+    const note = fieldErrorEls[fieldKey];
+    if (note && note.parentNode) note.remove();
+    fieldErrorEls[fieldKey] = null;
+
+    if (fieldKey === 'title' && tiktokMediaTitle) {
+        tiktokMediaTitle.classList.remove('input-error');
+        tiktokMediaTitle.removeAttribute('aria-invalid');
+    }
+    if (fieldKey === 'file' && tiktokDropZone) {
+        tiktokDropZone.classList.remove('dropzone-error');
+    }
+}
+
+function clearAllFieldErrors() {
+    clearFieldError('title');
+    clearFieldError('file');
+}
+
+function showFieldError(fieldKey, message) {
+    const isTitle = fieldKey === 'title';
+    const target = isTitle ? tiktokMediaTitle : tiktokDropZone;
+    if (!target) return;
+
+    let note = fieldErrorEls[fieldKey];
+    if (!note) {
+        note = document.createElement('div');
+        note.className = 'field-error';
+        note.dataset.fieldError = fieldKey;
+        note.setAttribute('role', 'alert');
+        note.setAttribute('aria-live', 'polite');
+        fieldErrorEls[fieldKey] = note;
+    }
+    note.textContent = message;
+
+    const anchor = target.closest('.form-group') || target.parentNode || target;
+    if (note.parentNode !== anchor.parentNode || note.previousElementSibling !== anchor) {
+        anchor.insertAdjacentElement('afterend', note);
+    }
+
+    if (isTitle) {
+        tiktokMediaTitle.classList.add('input-error');
+        tiktokMediaTitle.setAttribute('aria-invalid', 'true');
+    } else {
+        tiktokDropZone.classList.add('dropzone-error');
+    }
+
+    target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (isTitle) {
+        setTimeout(() => tiktokMediaTitle.focus(), 300);
+    }
+}
+
+function validateUploadFields() {
+    const title = tiktokMediaTitle ? tiktokMediaTitle.value.trim() : '';
+    if (!title) return { ok: false, field: 'title' };
+    if (!selectedFile) return { ok: false, field: 'file' };
+    return { ok: true };
+}
+
+function attachTitleClearListener() {
+    if (!tiktokMediaTitle || tiktokMediaTitle.dataset.clearBound === 'true') return;
+    tiktokMediaTitle.dataset.clearBound = 'true';
+    tiktokMediaTitle.addEventListener('input', () => {
+        if (tiktokMediaTitle.value.trim() && fieldErrorEls.title) {
+            clearFieldError('title');
+        }
+    });
+}
+
+// ================= MEDIA TYPE HELPERS =================
+function getMediaTypeFromFile(file) {
+    if (!file || !file.type) return null;
+    if (file.type.startsWith('image/')) return 'image';
+    if (file.type.startsWith('video/')) return 'video';
+    return null;
+}
 
 function initTikTokModal() {
     tiktokModal = document.getElementById('tiktokUploadModal');
@@ -424,14 +601,38 @@ function initTikTokModal() {
     tiktokBrowseBtn = document.getElementById('tiktokBrowseBtn');
     tiktokFileHint = document.getElementById('tiktokFileHint');
     if (!tiktokModal) { console.error("TikTok modal not found!"); return; }
+
+    if (tiktokMediaFile) tiktokMediaFile.accept = 'image/*,video/*';
+    if (tiktokFileHint) tiktokFileHint.textContent = 'Supports: JPG, PNG, GIF, MP4 (Max 50MB)';
+
+    if (tiktokTypeImage) tiktokTypeImage.style.display = 'none';
+    if (tiktokTypeVideo) tiktokTypeVideo.style.display = 'none';
+    const typeToggle = tiktokTypeImage?.parentElement;
+    if (typeToggle && tiktokTypeVideo && typeToggle === tiktokTypeVideo.parentElement) {
+        typeToggle.style.display = 'none';
+    }
+
     setupTikTokEventListeners();
+    attachTitleClearListener();
 }
 
 function setupTikTokEventListeners() {
-    if (tiktokTypeImage) tiktokTypeImage.addEventListener('click', (e) => { e.preventDefault(); setMediaType('image'); });
-    if (tiktokTypeVideo) tiktokTypeVideo.addEventListener('click', (e) => { e.preventDefault(); setMediaType('video'); });
     if (tiktokMediaFile) tiktokMediaFile.addEventListener('change', handleTikTokFileSelect);
-    if (tiktokDropZone) { tiktokDropZone.addEventListener('dragover', (e) => { e.preventDefault(); tiktokDropZone.classList.add('dragover'); }); tiktokDropZone.addEventListener('dragleave', () => tiktokDropZone.classList.remove('dragover')); tiktokDropZone.addEventListener('drop', (e) => { e.preventDefault(); tiktokDropZone.classList.remove('dragover'); const files = e.dataTransfer.files; if (files.length > 0 && tiktokMediaFile) { tiktokMediaFile.files = files; handleTikTokFileSelect({ target: { files: files } }); } }); }
+
+    if (tiktokDropZone) {
+        tiktokDropZone.addEventListener('dragover', (e) => { e.preventDefault(); tiktokDropZone.classList.add('dragover'); });
+        tiktokDropZone.addEventListener('dragleave', () => tiktokDropZone.classList.remove('dragover'));
+        tiktokDropZone.addEventListener('drop', (e) => {
+            e.preventDefault();
+            tiktokDropZone.classList.remove('dragover');
+            const files = e.dataTransfer.files;
+            if (files.length > 0 && tiktokMediaFile) {
+                tiktokMediaFile.files = files;
+                handleTikTokFileSelect({ target: { files: files } });
+            }
+        });
+    }
+
     if (tiktokBrowseBtn) tiktokBrowseBtn.addEventListener('click', (e) => { e.preventDefault(); if (tiktokMediaFile) tiktokMediaFile.click(); });
     if (tiktokSaveBtn) tiktokSaveBtn.addEventListener('click', (e) => { e.preventDefault(); saveTikTokMedia(); });
     if (tiktokCancelBtn) tiktokCancelBtn.addEventListener('click', (e) => { e.preventDefault(); closeTikTokModal(); });
@@ -439,22 +640,42 @@ function setupTikTokEventListeners() {
     if (tiktokModal) tiktokModal.addEventListener('click', (e) => { if (e.target === tiktokModal) closeTikTokModal(); });
 }
 
-function setMediaType(type) {
-    if (type === 'image') { if (tiktokTypeImage) tiktokTypeImage.classList.add('active'); if (tiktokTypeVideo) tiktokTypeVideo.classList.remove('active'); if (tiktokMediaFile) tiktokMediaFile.accept = 'image/*'; if (tiktokFileHint) tiktokFileHint.textContent = 'Supports: JPG, PNG, GIF (Max 50MB)'; }
-    else { if (tiktokTypeVideo) tiktokTypeVideo.classList.add('active'); if (tiktokTypeImage) tiktokTypeImage.classList.remove('active'); if (tiktokMediaFile) tiktokMediaFile.accept = 'video/*'; if (tiktokFileHint) tiktokFileHint.textContent = 'Supports: MP4 (Max 50MB)'; }
-    if (tiktokMediaFile) tiktokMediaFile.value = '';
+function setMediaType() {
+    if (tiktokMediaFile) {
+        tiktokMediaFile.value = '';
+        tiktokMediaFile.accept = 'image/*,video/*';
+    }
     if (tiktokPreviewArea) tiktokPreviewArea.innerHTML = '';
+    if (tiktokFileHint) tiktokFileHint.textContent = 'Supports: JPG, PNG, GIF, MP4 (Max 50MB)';
     selectedFile = null;
+    clearAllFieldErrors();
 }
 
 function handleTikTokFileSelect(e) {
     const file = e.target.files[0];
-    if (!file) { if (tiktokPreviewArea) tiktokPreviewArea.innerHTML = ''; selectedFile = null; return; }
+    if (!file) {
+        if (tiktokPreviewArea) tiktokPreviewArea.innerHTML = '';
+        selectedFile = null;
+        return;
+    }
+
+    const detectedType = getMediaTypeFromFile(file);
+    if (!detectedType) {
+        showNotification('Please select an image or video file', 'error');
+        if (tiktokMediaFile) tiktokMediaFile.value = '';
+        selectedFile = null;
+        return;
+    }
+
+    if (file.size > 50 * 1024 * 1024) {
+        showNotification('File too large. Maximum size is 50MB.', 'error');
+        if (tiktokMediaFile) tiktokMediaFile.value = '';
+        selectedFile = null;
+        return;
+    }
+
     selectedFile = file;
-    if (file.size > 50 * 1024 * 1024) { showNotification('File too large. Maximum size is 50MB.', 'error'); if (tiktokMediaFile) tiktokMediaFile.value = ''; selectedFile = null; return; }
-    const isImage = tiktokTypeImage ? tiktokTypeImage.classList.contains('active') : true;
-    if (isImage && !file.type.startsWith('image/')) { showNotification('Please select an image file', 'error'); if (tiktokMediaFile) tiktokMediaFile.value = ''; selectedFile = null; return; }
-    if (!isImage && !file.type.startsWith('video/')) { showNotification('Please select a video file', 'error'); if (tiktokMediaFile) tiktokMediaFile.value = ''; selectedFile = null; return; }
+    clearFieldError('file');
     displayTikTokPreview(file);
 }
 
@@ -468,38 +689,117 @@ function displayTikTokPreview(file) {
 
 function openAddModal() {
     if (tiktokMediaTitle) tiktokMediaTitle.value = '';
-    setMediaType('image');
+    setMediaType();
     if (tiktokMediaFile) tiktokMediaFile.value = '';
     if (tiktokPreviewArea) tiktokPreviewArea.innerHTML = '';
     if (tiktokProgress) tiktokProgress.classList.add('hidden');
-    if (tiktokSaveBtn) { tiktokSaveBtn.disabled = false; tiktokSaveBtn.innerHTML = '<i class="fas fa-cloud-upload-alt"></i><span>Upload to Cloudinary</span>'; }
+    if (tiktokSaveBtn) { tiktokSaveBtn.disabled = false; tiktokSaveBtn.innerHTML = '<i class="fas fa-cloud-upload-alt"></i><span>Upload Media</span>'; }
     selectedFile = null;
-    if (tiktokModal) { tiktokModal.classList.remove('hidden'); tiktokModal.style.display = 'flex'; }
+    clearAllFieldErrors();
+    if (tiktokModal) { tiktokModal.classList.remove('hidden'); tiktokModal.style.display = 'flex'; tiktokModal.scrollTop = 0; }
 }
 
 async function saveTikTokMedia() {
-    const title = tiktokMediaTitle ? tiktokMediaTitle.value.trim() : '';
-    if (!title) { showNotification('Please enter a title', 'error'); return; }
-    if (!selectedFile) { showNotification('Please select a file', 'error'); return; }
-    if (selectedFile.size > 50 * 1024 * 1024) { showNotification('File too large. Maximum size is 50MB.', 'error'); return; }
-    const type = tiktokTypeImage && tiktokTypeImage.classList.contains('active') ? 'image' : 'video';
-    if (type === 'image' && !selectedFile.type.startsWith('image/')) { showNotification('Please select a valid image file', 'error'); return; }
-    if (type === 'video' && !selectedFile.type.startsWith('video/')) { showNotification('Please select a valid video file', 'error'); return; }
+    const v = validateUploadFields();
+    if (!v.ok) {
+        showFieldError(
+            v.field,
+            v.field === 'title' ? 'Please enter a title' : 'Please select a file'
+        );
+        return;
+    }
+
+    const title = tiktokMediaTitle.value.trim();
+
+    const type = getMediaTypeFromFile(selectedFile);
+    if (!type) {
+        showNotification('Please select a valid image or video file', 'error');
+        return;
+    }
+
+    if (selectedFile.size > 50 * 1024 * 1024) {
+        showNotification('File too large. Maximum size is 50MB.', 'error');
+        return;
+    }
+
     if (tiktokSaveBtn) { tiktokSaveBtn.disabled = true; tiktokSaveBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i><span>Uploading...</span>'; }
     if (tiktokProgress) tiktokProgress.classList.remove('hidden');
-    const progressFill = document.querySelector('.tiktok-progress-fill');
-    const progressText = document.querySelector('.tiktok-progress-text');
-    let progress = 0;
-    const interval = setInterval(() => { progress += 5; if (progress <= 90) { if (progressFill) progressFill.style.width = progress + '%'; if (progressText) progressText.textContent = progress + '%'; } }, 200);
+    const progressFill = tiktokProgress ? tiktokProgress.querySelector('.tiktok-progress-fill') : null;
+    const progressText = tiktokProgress ? tiktokProgress.querySelector('.tiktok-progress-text') : null;
+
+    if (progressFill) progressFill.style.width = '0%';
+    if (progressText) progressText.textContent = '0%';
+
+    let bytesSent = false;
+
     try {
-        const fileUrl = await uploadFileToCloudinary(selectedFile, type);
-        clearInterval(interval);
-        if (progressFill) progressFill.style.width = '100%';
-        if (progressText) progressText.textContent = '100%';
-        const { error: dbError } = await supabase.from('gallery').insert([{ title, media_type: type, media_url: fileUrl, uploaded_by: currentUser.id, uploader_name: currentProfile?.full_name || 'Member' }]);
-        if (dbError) throw dbError;
+        const cloudinaryAsset = await uploadFileToCloudinary(selectedFile, type, (percent) => {
+            if (progressFill) progressFill.style.width = percent + '%';
+            if (progressText) progressText.textContent = percent + '%';
+
+            if (percent >= 100 && !bytesSent) {
+                bytesSent = true;
+                if (tiktokSaveBtn) {
+                    tiktokSaveBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i><span>Processing...</span>';
+                }
+            }
+        });
+
+        const galleryRecord = {
+            title,
+            media_type: type,
+            media_url: cloudinaryAsset.secure_url,
+            cloudinary_public_id: cloudinaryAsset.public_id,
+            cloudinary_resource_type: cloudinaryAsset.resource_type,
+            uploaded_by: currentUser.id,
+            uploader_name: currentProfile?.full_name || 'Member'
+        };
+
+        let { error: dbError } = await supabase.from('gallery').insert([galleryRecord]);
+
+        const schemaCacheMissing =
+            dbError &&
+            (
+                dbError.code === 'PGRST204' ||
+                dbError.code === 'PGRST205' ||
+                dbError.code === '42703' ||
+                /column|schema cache|cloudinary_public_id|cloudinary_resource_type/i.test(dbError.message || '')
+            );
+
+        if (schemaCacheMissing) {
+            console.warn(
+                'Cloudinary metadata columns are not available in the gallery table yet. Retrying with the existing gallery fields.',
+                dbError
+            );
+
+            const fallbackRecord = {
+                title,
+                media_type: type,
+                media_url: cloudinaryAsset.secure_url,
+                uploaded_by: currentUser.id,
+                uploader_name: currentProfile?.full_name || 'Member'
+            };
+
+            const fallbackResult = await supabase.from('gallery').insert([fallbackRecord]);
+            dbError = fallbackResult.error;
+        }
+
+        if (dbError) {
+            throw new Error(
+                'Upload succeeded, but saving the record failed: ' +
+                (dbError.message || 'Unknown database error')
+            );
+        }
+
         setTimeout(() => { closeTikTokModal(); showNotification('Media uploaded successfully'); loadGallery(); }, 500);
-    } catch (err) { clearInterval(interval); console.error("Error uploading media:", err); showNotification('Error: ' + err.message, 'error'); if (tiktokSaveBtn) { tiktokSaveBtn.disabled = false; tiktokSaveBtn.innerHTML = '<i class="fas fa-cloud-upload-alt"></i><span>Upload to Cloudinary</span>'; } if (tiktokProgress) tiktokProgress.classList.add('hidden'); }
+    } catch (err) {
+        console.error("Error uploading media:", err);
+        showNotification('Error: ' + err.message, 'error');
+        if (tiktokSaveBtn) { tiktokSaveBtn.disabled = false; tiktokSaveBtn.innerHTML = '<i class="fas fa-cloud-upload-alt"></i><span>Upload Media</span>'; }
+        if (tiktokProgress) tiktokProgress.classList.add('hidden');
+        if (progressFill) progressFill.style.width = '0%';
+        if (progressText) progressText.textContent = '0%';
+    }
 }
 
 function closeTikTokModal() {
@@ -508,93 +808,100 @@ function closeTikTokModal() {
     if (tiktokMediaFile) tiktokMediaFile.value = '';
     if (tiktokPreviewArea) tiktokPreviewArea.innerHTML = '';
     if (tiktokProgress) tiktokProgress.classList.add('hidden');
-    if (tiktokSaveBtn) { tiktokSaveBtn.disabled = false; tiktokSaveBtn.innerHTML = '<i class="fas fa-cloud-upload-alt"></i><span>Upload to Cloudinary</span>'; }
+    if (tiktokSaveBtn) { tiktokSaveBtn.disabled = false; tiktokSaveBtn.innerHTML = '<i class="fas fa-cloud-upload-alt"></i><span>Upload Media</span>'; }
     selectedFile = null;
-    setMediaType('image');
+    setMediaType();
+    clearAllFieldErrors();
 }
 
-async function uploadFileToCloudinary(file, type) {
-    try {
-        if (!file) {
-            throw new Error("No file to upload");
-        }
-
-        let folder = CLOUDINARY_CONFIG.folder;
-
-        if (type === 'image') {
-            folder += '/' + CLOUDINARY_CONFIG.subFolders.image;
-        } else if (type === 'video') {
-            folder += '/' + CLOUDINARY_CONFIG.subFolders.video;
-        }
-
-        const formData = new FormData();
-
-        formData.append('file', file);
-        formData.append(
-            'upload_preset',
-            CLOUDINARY_CONFIG.uploadPreset
-        );
-        formData.append('folder', folder);
-
-        showNotification(
-            '📤 Uploading to Cloudinary...',
-            'info'
-        );
-
-        const response = await fetch(
-            getCloudinaryUploadUrl(),
-            {
-                method: 'POST',
-                body: formData
-            }
-        );
-
-        // Read Cloudinary's response as text first.
-        // This keeps the upload handling reliable for both
-        // images and videos.
-        const responseText = await response.text();
-
-        if (!response.ok) {
-            let errorMessage = 'Cloudinary upload failed';
-
-            try {
-                const errorData = JSON.parse(responseText);
-
-                if (errorData.error?.message) {
-                    errorMessage = errorData.error.message;
-                }
-            } catch (parseError) {
-                if (responseText) {
-                    errorMessage = responseText;
-                }
+function uploadFileToCloudinary(file, type, onProgress) {
+    return new Promise((resolve, reject) => {
+        try {
+            if (!file) {
+                reject(new Error("No file to upload"));
+                return;
             }
 
-            throw new Error(errorMessage);
+            let folder = CLOUDINARY_CONFIG.folder;
+
+            if (type === 'image') {
+                folder += '/' + CLOUDINARY_CONFIG.subFolders.image;
+            } else if (type === 'video') {
+                folder += '/' + CLOUDINARY_CONFIG.subFolders.video;
+            }
+
+            const formData = new FormData();
+            formData.append('file', file);
+            formData.append('upload_preset', CLOUDINARY_CONFIG.uploadPreset);
+            formData.append('folder', folder);
+
+            showNotification('📤 Uploading media...', 'info');
+
+            const xhr = new XMLHttpRequest();
+            xhr.open('POST', getCloudinaryUploadUrl(), true);
+
+            xhr.upload.addEventListener('progress', (e) => {
+                if (!e.lengthComputable) return;
+                const percent = Math.round((e.loaded / e.total) * 100);
+                if (typeof onProgress === 'function') onProgress(percent);
+            });
+
+            xhr.onload = () => {
+                const responseText = xhr.responseText || '';
+
+                if (xhr.status < 200 || xhr.status >= 300) {
+                    let errorMessage = 'Upload failed';
+                    try {
+                        const errorData = JSON.parse(responseText);
+                        if (errorData.error?.message) errorMessage = errorData.error.message;
+                    } catch (parseError) {
+                        if (responseText) errorMessage = responseText;
+                    }
+                    showNotification('Upload failed: ' + errorMessage, 'error');
+                    reject(new Error(errorMessage));
+                    return;
+                }
+
+                let data;
+                try {
+                    data = JSON.parse(responseText);
+                } catch (parseError) {
+                    const msg = 'Returned an unreadable response';
+                    showNotification('Upload failed: ' + msg, 'error');
+                    reject(new Error(msg));
+                    return;
+                }
+
+                showNotification('✅ Upload complete', 'success');
+
+                if (!data.public_id || !data.resource_type || !data.secure_url) {
+                    reject(new Error("Did not return the required asset information"));
+                    return;
+                }
+
+                resolve({
+                    secure_url: data.secure_url,
+                    public_id: data.public_id,
+                    resource_type: data.resource_type
+                });
+            };
+
+            xhr.onerror = () => {
+                showNotification('Upload failed: network error', 'error');
+                reject(new Error('Network error during upload'));
+            };
+
+            xhr.onabort = () => {
+                reject(new Error('Upload aborted'));
+            };
+
+            xhr.send(formData);
+        } catch (err) {
+            console.error('Upload error:', err);
+            showNotification('Upload failed: ' + err.message, 'error');
+            reject(err);
         }
-
-        const data = JSON.parse(responseText);
-
-        showNotification(
-            '✅ Uploaded to Cloudinary',
-            'success'
-        );
-
-        return data.secure_url;
-
-    } catch (err) {
-
-        console.error(
-            'Cloudinary upload error:',
-            err
-        );
-
-        showNotification(
-            'Failed to upload to Cloudinary: ' + err.message,
-            'error'
-        );
-
-        throw err;
-    }
+    });
 }
 
 function addThemeButton() {
@@ -616,12 +923,11 @@ async function loadGallery() {
     if (!galleryGrid) return;
     galleryGrid.innerHTML = `<div class="loading-spinner"><i class="fas fa-spinner fa-spin"></i> Loading gallery...</div>`;
     try {
-        const { data, error } = await supabase.from("gallery").select(`*, uploader:profiles!uploaded_by(full_name, email, role)`).order("created_at", { ascending: true });
+        const { data, error } = await supabase.from("gallery").select(`*, uploader:profiles!uploaded_by(full_name, email, role)`).order("created_at", { ascending: false });
         if (error) throw error;
         allMedia = data || [];
         displayGallery(allMedia);
         await loadReactions();
-        autoScrollToMedia();
         setTimeout(() => setupAutoPlayVideos(), 500);
     } catch (err) { console.error("Error loading gallery:", err); galleryGrid.innerHTML = `<div class="empty-state"><i class="fas fa-exclamation-circle"></i><h3>Error Loading Gallery</h3><p>Please try again later</p></div>`; }
 }
@@ -665,22 +971,61 @@ if (logoutBtn) logoutBtn.addEventListener('click', async () => { await supabase.
 window.openDeleteModal = function(id) { const media = allMedia.find(m => m.id === id); if (media) { selectedMediaId = id; selectedMediaUrl = media.media_url; selectedMediaType = media.media_type; if (deleteModal) deleteModal.classList.remove('hidden'); hideContextMenu(); } };
 
 async function confirmDelete() {
-    if (!selectedMediaId || !selectedMediaUrl) return;
-    const media = allMedia.find(m => m.id === selectedMediaId);
+    if (!selectedMediaId) return;
+
+    const mediaIdToDelete = selectedMediaId;
+    const media = allMedia.find(m => m.id === mediaIdToDelete);
     const canDelete = isAdmin || isSmallAdmin || (media && media.uploaded_by === currentUser?.id);
-    if (!canDelete) { showNotification('❌ You can only delete your own content', 'error'); return; }
+
+    if (!canDelete) {
+        showNotification('❌ You can only delete your own content', 'error');
+        return;
+    }
+
+    const confirmBtn = document.getElementById('confirmDeleteBtn');
+    if (confirmBtn) {
+        confirmBtn.disabled = true;
+        confirmBtn.textContent = 'Deleting...';
+    }
+
     showNotification('🗑️ Deleting media...', 'info');
+
     try {
-        if (isCloudinaryUrl(selectedMediaUrl)) { console.log("Would delete from Cloudinary"); }
-        await supabase.from('media_reactions').delete().eq('media_id', selectedMediaId);
-        await supabase.from('gallery').delete().eq('id', selectedMediaId);
-        mediaReactions.delete(selectedMediaId);
-        allMedia = allMedia.filter(m => m.id !== selectedMediaId);
+        const { data, error } = await supabase.functions.invoke('delete-gallery-media', {
+            body: { media_id: mediaIdToDelete }
+        });
+
+        if (error) {
+            if (error.context && typeof error.context.json === 'function') {
+                const errorBody = await error.context.json();
+                throw new Error(errorBody.error || error.message);
+            }
+            throw error;
+        }
+
+        if (!data || data.success !== true) {
+            throw new Error(data?.error || 'The server did not confirm media deletion');
+        }
+
+        mediaReactions.delete(mediaIdToDelete);
+        allMedia = allMedia.filter(m => m.id !== mediaIdToDelete);
+
         if (deleteModal) deleteModal.classList.add('hidden');
-        showNotification('✅ Media deleted', 'success');
+        selectedMediaId = null;
+        selectedMediaUrl = null;
+        selectedMediaType = null;
+
+        showNotification('✅ Media deleted successfully', 'success');
         await loadGallery();
-    } catch (err) { console.error("Error deleting media:", err); showNotification('Error deleting media: ' + err.message, 'error'); }
-    finally { selectedMediaId = null; selectedMediaUrl = null; selectedMediaType = null; }
+    } catch (err) {
+        console.error("Error deleting media:", err);
+        showNotification('Error deleting media: ' + (err.message || 'Unknown error'), 'error');
+    } finally {
+        if (confirmBtn) {
+            confirmBtn.disabled = false;
+            confirmBtn.innerHTML = 'Delete';
+        }
+    }
 }
 
 window.handleImageError = handleImageError;
@@ -719,10 +1064,24 @@ window.addEventListener('resize', adjustAddButtonForMobile);
 
 function addVisibilityStyles() {
     const style = document.createElement('style');
-    style.textContent = `#tiktokSaveMediaBtn { display: flex !important; visibility: visible !important; background: #0b5e3b !important; color: white !important; } .tiktok-actions { display: flex !important; } .tiktok-upload-container { background: #1a1a1a !important; width: 90% !important; max-width: 600px !important; border-radius: 24px !important; } .media-card.unseen::before { content: 'NEW'; position: absolute; top: 16px; left: 16px; background: #0b5e3b; color: white; padding: 6px 12px; border-radius: 30px; font-size: 0.7rem; font-weight: bold; z-index: 10; animation: pulse 2s infinite; } @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.7; } }`;
+    style.textContent = `#tiktokSaveMediaBtn { display: flex !important; visibility: visible !important; background: #0b5e3b !important; color: white !important; } .tiktok-actions { display: flex !important; } .tiktok-upload-container { background: #1a1a1a !important; width: 90% !important; max-width: 600px !important; border-radius: 24px !important; } .media-card.unseen::before { content: 'NEW'; position: absolute; top: 16px; left: 16px; background: #0b5e3b; color: white; padding: 6px 12px; border-radius: 30px; font-size: 0.7rem; font-weight: bold; z-index: 10; animation: pulse 2s infinite; } @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.7; } }
+    .field-error {
+    color: #ff6b6b;
+    font-size: 0.85rem;
+    margin-top: 6px;
+    line-height: 1.3;
+    font-weight: 500;
+}
+.input-error {
+    border-color: #ff6b6b !important;
+    box-shadow: 0 0 0 2px rgba(255, 107, 107, 0.25);
+}
+.dropzone-error {
+    border-color: #ff6b6b !important;
+    box-shadow: 0 0 0 2px rgba(255, 107, 107, 0.25);
+}`;
     document.head.appendChild(style);
 }
 addVisibilityStyles();
 
 const originalLoadGallery = loadGallery;
-loadGallery = async function() { autoScrolled = false; await originalLoadGallery(); };

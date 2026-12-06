@@ -2269,3 +2269,60 @@ body[data-theme="nature"] .seek-handle i {
 
 
 
+
+
+/* ================= UPLOAD MODAL SCROLL / VIEWPORT FIX =================
+   Scroll the overlay from its top edge so the modal header and first controls
+   cannot become trapped above the visible browser window.
+*/
+.tiktok-upload-modal:not(.hidden) {
+    align-items: flex-start !important;
+    justify-content: center !important;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    padding: max(12px, env(safe-area-inset-top)) 12px
+             max(12px, env(safe-area-inset-bottom)) !important;
+}
+
+.tiktok-upload-container {
+    width: min(100%, 680px) !important;
+    max-height: none !important;
+    height: auto !important;
+    flex: 0 0 auto;
+    margin: 0 auto !important;
+    overflow: visible !important;
+}
+
+.tiktok-upload-body {
+    min-width: 0;
+}
+
+.tiktok-upload-container img,
+.tiktok-upload-container video {
+    max-width: 100%;
+}
+
+@media (max-width: 600px) {
+    .tiktok-upload-modal:not(.hidden) {
+        padding-left: 8px !important;
+        padding-right: 8px !important;
+    }
+
+    .tiktok-upload-container {
+        border-radius: 16px;
+    }
+
+    .tiktok-upload-header {
+        padding: 14px 16px;
+    }
+
+    .tiktok-upload-header h3 {
+        font-size: 1.1rem;
+    }
+
+    .tiktok-upload-body {
+        padding: 14px !important;
+    }
+}
