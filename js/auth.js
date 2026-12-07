@@ -48,31 +48,35 @@ function getOAuthRedirectUrl() {
     const hostname = window.location.hostname;
     const origin = window.location.origin;
 
-    // 🟢 BOTH Native App and Web now go to the GitHub Pages Bridge
-    if (isCapacitorNative() || hostname.includes('github.io')) {
-        return 'https://abubakarsuleimandev.github.io/Harazimiyya-forum-new/html/auth-callback.html';
+    // ANDROID APPLICATION
+    if (isCapacitorNative()) {
+        return 'com.harazimiyya.forum://auth/callback';
     }
-    
-    // Local development
-    return origin + getLocalBasePath() + '/html/auth-callback.html';
+
+    // LOCAL DEVELOPMENT
+    if (hostname === '127.0.0.1' || hostname === 'localhost') {
+        return origin + getLocalBasePath() + '/html/auth-callback.html';
+    }
+
+    // LIVE GITHUB PAGES
+    return 'https://abubakarsuleimandev.github.io/Harazimiyya-forum-new/html/auth-callback.html';
 }
 
-// Used for password reset emails (Keeping this for fallback, though we are moving to OTP)
 function getResetRedirectUrl() {
     const hostname = window.location.hostname;
     const origin = window.location.origin;
 
-    // 🟢 Force the exact GitHub Pages URL for production
-    if (hostname.includes('github.io')) {
-        return 'https://abubakarsuleimandev.github.io/Harazimiyya-forum-new/html/reset-password.html';
+    // ANDROID APPLICATION
+    if (isCapacitorNative()) {
+        return 'com.harazimiyya.forum://auth/reset-password';
     }
-    
-    // Local development
+
+    // LOCAL DEVELOPMENT
     if (hostname === '127.0.0.1' || hostname === 'localhost') {
         return origin + getLocalBasePath() + '/html/reset-password.html';
     }
-    
-    // Fallback
+
+    // LIVE GITHUB PAGES
     return 'https://abubakarsuleimandev.github.io/Harazimiyya-forum-new/html/reset-password.html';
 }
 
@@ -262,7 +266,7 @@ function initializeAuth() {
         // ---------- PASSWORD RESET DEEP LINK (Handles both Custom Scheme & HTTPS) ----------
         const isReset = isCustomScheme
             ? url.includes('com.harazimiyya.forum://auth/reset-password')
-            : parsedUrl.pathname === '/html/reset-password.html';
+            : parsedUrl.pathname.endsWith('/html/reset-password.html');
 
         if (isReset) {
             console.log('🔐 Password reset deep link received');
@@ -286,7 +290,7 @@ function initializeAuth() {
         // ---------- GOOGLE OAUTH CALLBACK (Handles both Custom Scheme & HTTPS) ----------
         const isCallback = isCustomScheme
             ? url.includes('com.harazimiyya.forum://auth/callback')
-            : parsedUrl.pathname === '/html/auth-callback.html';
+            : parsedUrl.pathname.endsWith('/html/auth-callback.html');
 
         if (isCallback) {
             console.log('🔍 OAuth callback received via deep link');
@@ -484,17 +488,22 @@ function initializeAuth() {
             resetPasswordBtn.disabled = true;
             resetPasswordBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Sending...';
 
+            
             try {
                 const redirectTo = getResetRedirectUrl();
+
                 console.log("📧 Reset email redirectTo:", redirectTo);
 
                 const { error } = await window.supabase.auth.resetPasswordForEmail(email, {
-                    redirectTo: redirectTo,
+                    redirectTo: redirectTo
                 });
 
                 if (error) throw error;
 
-                showCustomAlert('✅ Done! We\'ve sent a password reset link to your email. Please check your inbox (and spam folder just in case!).', 'success');
+                showCustomAlert(
+                    '✅ Done! We\'ve sent a password reset link to your email. Please check your inbox (and spam folder just in case!).',
+                    'success'
+                );
 
                 setTimeout(() => {
                     forgotCard.classList.add('hidden');
@@ -505,13 +514,13 @@ function initializeAuth() {
             } catch (err) {
                 console.error("Reset password error:", err);
 
-                if (err.message.includes('Email not found')) {
-                    showCustomAlert('🤷 Hmm, we don\'t have an account with that email. Would you like to create one?', 'error');
-                } else if (err.message.includes('rate limit')) {
-                    showCustomAlert('⏰ Too many attempts! Please wait a few minutes before trying again.', 'error');
-                } else {
-                    showCustomAlert('😕 Something went wrong. Please check your internet connection and try again.', 'error');
-                }
+                const errorMessage = err.message || 'Unknown error';
+
+                showCustomAlert(
+                    'Password reset failed: ' + errorMessage,
+                    'error'
+                );
+
             } finally {
                 resetPasswordBtn.disabled = false;
                 resetPasswordBtn.innerHTML = 'Send Reset Link';
@@ -520,6 +529,7 @@ function initializeAuth() {
     }
 
     // ================= LOGIN =================
+
     if (loginBtn) {
         loginBtn.addEventListener('click', async () => {
             const email = document.getElementById('email').value.trim();
