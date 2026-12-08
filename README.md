@@ -1,6 +1,6 @@
 # Harazimiyya Forum
 
-A multi-module community platform developed to support member engagement, communication and organisational activities for Daairatul Ushaq Harazimi.
+A multi-module community platform developed to support member engagement, communication and organisational activities for Zawiyyatul-Harazimiyya
 
 The application is in active use by its intended community.
 
@@ -11,8 +11,8 @@ The application is in active use by its intended community.
 - Community and member-facing pages
 - Announcements and organisational updates
 - Events and location-related information
-- Media gallery
-- Member communication and chat modules
+- Media gallery (Tiktok style)
+- Member communication and chat modules (Whatsapp style)
 - Progressive Web App support
 
 ## Technology
